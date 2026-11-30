@@ -85,14 +85,14 @@ export async function callApiWithRetry(
       const isAbort = err instanceof DOMException && err.name === 'AbortError';
       const retryable =
         msg === 'timeout' ||
-        msg === 'rate' ||
+        msg === 'busy' ||
         msg === 'server' ||
-        [429, 500, 502, 503, 504].includes(status);
+        [500, 502, 503, 504].includes(status);
 
       if (i >= tries - 1 || !retryable || isAbort) {
         throw err;
       }
-      await sleep(900 * (i + 1));
+      await sleep(1400 * (i + 1));
     }
   }
 }

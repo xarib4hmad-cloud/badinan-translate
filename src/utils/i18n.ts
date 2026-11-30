@@ -145,6 +145,7 @@ export interface UiDictionary {
   network: string;
   server: string;
   rate: string;
+  busy: string;
   historyEmpty: string;
   imageMarker: string;
   studioName: string;
@@ -249,6 +250,7 @@ export const DICT: Record<UiLang, UiDictionary> = {
     network: 'کێشەیا ئینتەرنێتێ هەیە. پەیوەندییا خۆ بپشکنە.',
     server: 'خەلەتییەکا سێرڤەری چێبوو. دەمەکێ دی تاقی بکە.',
     rate: 'گەلەک ب لەزی داخوازی هاتنە هنارتن. کێمەکێ چاڤەڕێ بکە.',
+    busy: 'سیستەم نوکە یێ قەرەبالغە. پشتی چەند چرکەیان جارەکا دی تاقی بکە.',
     historyEmpty: 'هێشتا چ وەرگێڕان نەهاتینە پاراستن.',
     imageMarker: '[وەرگێڕانا وێنەی]',
     studioName: 'ستۆدیۆیا وەرگێڕانا بادینی',
@@ -350,6 +352,7 @@ export const DICT: Record<UiLang, UiDictionary> = {
     network: 'Network error. Check your internet connection.',
     server: 'A server error occurred. Please try again later.',
     rate: 'Too many requests. Please wait a moment.',
+    busy: 'The AI service is temporarily busy due to high demand. Please try again in a few seconds.',
     historyEmpty: 'No translations saved yet.',
     imageMarker: '[Image translation]',
     studioName: 'Badini Translation Studio',
@@ -451,6 +454,7 @@ export const DICT: Record<UiLang, UiDictionary> = {
     network: 'مشكلة في الاتصال. تحقق من الإنترنت.',
     server: 'حدث خطأ في الخادم. حاول لاحقًا.',
     rate: 'طلبات كثيرة جدًا. يرجى الانتظار قليلًا.',
+    busy: 'الخدمة مزدحمة مؤقتًا بسبب كثرة الطلب. حاول مجددًا بعد ثوانٍ.',
     historyEmpty: 'لا توجد ترجمات محفوظة بعد.',
     imageMarker: '[ترجمة صورة]',
     studioName: 'استوديو الترجمة البادينية',

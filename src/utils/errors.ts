@@ -10,10 +10,11 @@ export function mapApiErrorToKey(err: unknown): keyof UiDictionary {
       return 'apiKey';
     }
     if (err.message === 'quota') return 'quota';
+    if (err.message === 'busy' || err.status === 503) return 'busy';
     if (err.message === 'rate' || err.status === 429) return 'rate';
     if (
       err.message === 'timeout' ||
-      [502, 503, 504].includes(err.status)
+      [502, 504].includes(err.status)
     ) {
       return 'timeout';
     }

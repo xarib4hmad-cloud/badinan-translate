@@ -3,6 +3,7 @@ import {
   MAX_CHARS,
   buildPrompts,
   cleanOutput,
+  detectSoraniWords,
   type TranslateMode,
   type TranslationStyle,
   type UiLang,
@@ -21,6 +22,23 @@ function createAiClient(): GoogleGenAI | null {
       },
     },
   });
+}
+
+function isTransientHighDemand(err: unknown): boolean {
+  const statusCode =
+    typeof err === 'object' && err !== null && 'status' in err
+      ? Number((err as { status?: unknown }).status)
+      : 0;
+  const message =
+    err instanceof Error ? err.message : String(err ?? '');
+  const lower = message.toLowerCase();
+  return (
+    statusCode === 503 ||
+    lower.includes('"code":503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  );
 }
 
 function classifyGeminiError(err: unknown): { status: number; code: string } {
@@ -53,15 +71,55 @@ function classifyGeminiError(err: unknown): { status: number; code: string } {
   ) {
     return { status: 429, code: 'quota' };
   }
+  if (isTransientHighDemand(err)) {
+    return { status: 503, code: 'busy' };
+  }
   if (lower.includes('timeout') || lower.includes('abort')) {
     return { status: 504, code: 'timeout' };
   }
   return { status: 500, code: 'server' };
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function generateContentWithFallback(
+  ai: GoogleGenAI,
+  contents:
+    | string
+    | { parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> },
+  systemInstruction: string
+): Promise<{ text: string; modelUsed: string }> {
+  try {
+    const response = await ai.models.generateContent({
+      model: DEFAULT_MODEL,
+      contents,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+    return { text: response.text ?? '', modelUsed: DEFAULT_MODEL };
+  } catch (err) {
+    if (!isTransientHighDemand(err)) {
+      throw err;
+    }
+    await sleep(900);
+    const retryResponse = await ai.models.generateContent({
+      model: DEFAULT_MODEL,
+      contents,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+    return { text: retryResponse.text ?? '', modelUsed: DEFAULT_MODEL };
+  }
+}
+
 async function proofreadBadini(
   ai: GoogleGenAI,
-  draft: string
+  draft: string,
+  preferredModel: string
 ): Promise<{ text: string; reviewed: boolean }> {
   const proofSystem = [
     `You are a strict Badini Kurdish (Behdini, Duhok/Zakho) proofreader.`,
@@ -75,7 +133,7 @@ async function proofreadBadini(
 
   try {
     const res = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
+      model: preferredModel,
       contents: draft,
       config: {
         systemInstruction: proofSystem,
@@ -168,16 +226,12 @@ export async function executeTranslation(
         }
       : userPrompt;
 
-    const response = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
+    const { text: rawOut, modelUsed } = await generateContentWithFallback(
+      ai,
       contents,
-      config: {
-        systemInstruction: systemPrompt,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
+      systemPrompt
+    );
 
-    const rawOut = response.text ?? '';
     if (rawOut.includes('__NO_TEXT__')) {
       return {
         status: 200,
@@ -194,8 +248,12 @@ export async function executeTranslation(
     }
 
     let reviewed = false;
-    if (polishBadini && mode !== 'explain') {
-      const checked = await proofreadBadini(ai, result);
+    if (
+      polishBadini &&
+      mode !== 'explain' &&
+      (mode === 'fix' || detectSoraniWords(rawOut).length > 0)
+    ) {
+      const checked = await proofreadBadini(ai, result, modelUsed);
       result = checked.text;
       reviewed = checked.reviewed;
     }
