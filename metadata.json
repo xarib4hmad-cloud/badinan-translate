@@ -1,0 +1,6 @@
+{
+  "name": "وەرگێڕان | بادینی و زمانێن جیهانی",
+  "description": "وەرگێڕانا دەق و وێنەیان ب کوردیا بادینی و زمانێن جیهانی",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
