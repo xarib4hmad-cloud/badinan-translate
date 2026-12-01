@@ -5,8 +5,19 @@ type TranslationStyle = 'normal' | 'formal' | 'everyday';
 type UiLang = 'ku' | 'ar' | 'en';
 
 const MAX_CHARS = 3000;
-const DEFAULT_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
-const PUBLIC_FALLBACK_MODEL = 'gemini-2.5-flash';
+
+const FREE_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+];
+
+const ENV_MODEL = process.env.GEMINI_MODEL?.trim();
+const MODEL_CHAIN = Array.from(
+  new Set([ENV_MODEL, ...FREE_MODELS].filter((m): m is string => Boolean(m)))
+);
 
 const LANG_NAMES: Record<string, string> = {
   auto: 'Auto-Detect the source language',
@@ -345,6 +356,23 @@ function createAiClient(): GoogleGenAI | null {
   return new GoogleGenAI({ apiKey });
 }
 
+function isAuthError(err: unknown): boolean {
+  const statusCode =
+    typeof err === 'object' && err !== null && 'status' in err
+      ? Number((err as { status?: unknown }).status)
+      : 0;
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const lower = message.toLowerCase();
+  return (
+    statusCode === 401 ||
+    statusCode === 403 ||
+    lower.includes('api_key') ||
+    lower.includes('api key') ||
+    lower.includes('permission_denied') ||
+    lower.includes('access_token_scope_insufficient')
+  );
+}
+
 function isTransientHighDemand(err: unknown): boolean {
   const statusCode =
     typeof err === 'object' && err !== null && 'status' in err
@@ -361,20 +389,6 @@ function isTransientHighDemand(err: unknown): boolean {
   );
 }
 
-function isModelNotFound(err: unknown): boolean {
-  const statusCode =
-    typeof err === 'object' && err !== null && 'status' in err
-      ? Number((err as { status?: unknown }).status)
-      : 0;
-  const message = err instanceof Error ? err.message : String(err ?? '');
-  const lower = message.toLowerCase();
-  return (
-    statusCode === 404 ||
-    lower.includes('not found') ||
-    lower.includes('is not supported for generatecontent')
-  );
-}
-
 function classifyGeminiError(err: unknown): { status: number; code: string } {
   console.error('[api/translate] Gemini error:', err);
   const statusCode =
@@ -385,16 +399,7 @@ function classifyGeminiError(err: unknown): { status: number; code: string } {
     err instanceof Error ? err.message : String(err ?? 'Unknown error');
   const lower = message.toLowerCase();
 
-  if (
-    statusCode === 401 ||
-    statusCode === 403 ||
-    lower.includes('api_key') ||
-    lower.includes('api key') ||
-    lower.includes('permission_denied') ||
-    lower.includes('access_token_scope_insufficient') ||
-    lower.includes('401') ||
-    lower.includes('403')
-  ) {
+  if (isAuthError(err)) {
     return { status: 401, code: 'api_key' };
   }
   if (
@@ -414,7 +419,20 @@ function classifyGeminiError(err: unknown): { status: number; code: string } {
   return { status: 500, code: 'server' };
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function getModelConfig(
+  model: string,
+  systemInstruction: string
+): Record<string, unknown> {
+  const config: Record<string, unknown> = { systemInstruction };
+  if (
+    model.startsWith('gemini-3.6') ||
+    model.startsWith('gemini-3.8') ||
+    model.startsWith('gemini-4')
+  ) {
+    config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+  }
+  return config;
+}
 
 async function generateWithResilience(
   ai: GoogleGenAI,
@@ -423,31 +441,30 @@ async function generateWithResilience(
     | { parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> },
   systemInstruction: string
 ): Promise<{ text: string; modelUsed: string }> {
-  const callModel = async (model: string) => {
-    const config: Record<string, unknown> = { systemInstruction };
-    if (model.startsWith('gemini-4')) {
-      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
-    }
-    const res = await ai.models.generateContent({
-      model,
-      contents,
-      config,
-    });
-    return { text: res.text ?? '', modelUsed: model };
-  };
+  let lastErr: unknown;
 
-  try {
-    return await callModel(DEFAULT_MODEL);
-  } catch (err) {
-    if (isModelNotFound(err) && DEFAULT_MODEL !== PUBLIC_FALLBACK_MODEL) {
-      return await callModel(PUBLIC_FALLBACK_MODEL);
+  for (const model of MODEL_CHAIN) {
+    try {
+      const res = await ai.models.generateContent({
+        model,
+        contents,
+        config: getModelConfig(model, systemInstruction),
+      });
+      const text = res.text ?? '';
+      if (!text.trim()) {
+        throw new Error(`Empty response from ${model}`);
+      }
+      return { text, modelUsed: model };
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[api/translate] Model ${model} failed, trying next:`, err);
+      if (isAuthError(err)) {
+        throw err;
+      }
     }
-    if (isTransientHighDemand(err)) {
-      await sleep(900);
-      return await callModel(DEFAULT_MODEL);
-    }
-    throw err;
   }
+
+  throw lastErr;
 }
 
 async function proofreadBadini(
@@ -466,14 +483,10 @@ async function proofreadBadini(
   ].join('\n');
 
   try {
-    const config: Record<string, unknown> = { systemInstruction: proofSystem };
-    if (preferredModel.startsWith('gemini-4')) {
-      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
-    }
     const res = await ai.models.generateContent({
       model: preferredModel,
       contents: draft,
-      config,
+      config: getModelConfig(preferredModel, proofSystem),
     });
     const edited = cleanOutput(res.text ?? '', true);
     if (
